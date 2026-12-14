@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Home AI chat</title>
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#1c2530;--mute:#667385;--line:#d5dbe3;--acc:#0f6b73;--accink:#fff;--me:#223a5e;--meink:#fff;--code:#e6ebf0;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#12161b;--panel:#1a2027;--ink:#e3e8ee;--mute:#93a0b0;--line:#2c3541;--acc:#5ec2c9;--accink:#0b1d20;--me:#2b4a78;--meink:#fff;--code:#222b35}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:1rem;margin:0;font-weight:650;flex:1}
+#dot{width:10px;height:10px;border-radius:50%;background:var(--mute)}
+#dot.ok{background:#2e9b5f}#dot.bad{background:#c2453b}
+button{font:inherit;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.pri{background:var(--acc);color:var(--accink);border-color:var(--acc);font-weight:600}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#log{flex:1;overflow-y:auto;padding:18px 14px}
+.wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.msg{max-width:100%}
+.msg.user{align-self:flex-end;background:var(--me);color:var(--meink);padding:9px 14px;border-radius:16px 16px 4px 16px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:88%}
+.msg.ai{align-self:stretch;overflow-wrap:anywhere}
+.msg.ai>.body>:first-child{margin-top:0}.msg.ai>.body>:last-child{margin-bottom:0}
+.empty{color:var(--mute);text-align:center;margin-top:18vh}
+details.act{margin:0 0 8px;color:var(--mute);font-size:.85rem}
+details.act pre{white-space:pre-wrap;margin:6px 0 0;font:inherit;max-height:180px;overflow:auto}
+pre{background:var(--code);padding:10px 12px;border-radius:8px;overflow-x:auto;font-size:.88rem;line-height:1.45}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.9em}pre code{background:none;padding:0}
+.tw{overflow-x:auto}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:4px 10px;text-align:left}
+a{color:var(--acc)}
+.chart{background:#fff;border-radius:10px;padding:10px;height:340px;position:relative;margin:10px 0}
+.err{color:#c2453b}
+form{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel)}
+form .wrap{flex-direction:row;align-items:flex-end;width:100%}
+textarea{flex:1;resize:none;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;max-height:200px;min-height:42px}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;max-width:min(460px,92vw);width:100%}
+dialog::backdrop{background:#0008}
+label{display:block;margin:10px 0 4px;font-size:.9rem;color:var(--mute)}
+input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+#test{font-size:.9rem;margin-top:8px;min-height:1.3em}
+</style>
+</head>
+<body>
+<header><span id="dot" title="connection"></span><h1>Home AI chat</h1><button id="new">New chat</button><button id="cfg">Settings</button></header>
+<div id="log"><div class="wrap" id="msgs"></div></div>
+<form id="f"><div class="wrap"><textarea id="in" rows="1" placeholder="Message your AI" autocomplete="off"></textarea><button class="pri" id="go" type="submit">Send</button></div></form>
+<dialog id="dlg"><h2 style="margin:0;font-size:1.1rem">Connection</h2>
+<label for="s">Server address (from chat_gateway.py)</label><input id="s" placeholder="https://something.trycloudflare.com" spellcheck="false" autocomplete="off">
+<label for="t">Token</label><input id="t" type="password" spellcheck="false" autocomplete="off">
+<div id="test"></div><div class="row"><button id="chk" type="button">Test</button><button class="pri" id="save" type="button">Save</button></div></dialog>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)},K='homeai.';
+function get(k,d){try{var v=localStorage.getItem(K+k);return v==null?d:JSON.parse(v)}catch(e){return d}}
+function put(k,v){try{localStorage.setItem(K+k,JSON.stringify(v))}catch(e){}}
+var cfg=get('cfg',{s:'http://127.0.0.1:8090',t:''}),chat=get('chat',[]),uid=get('uid',null),busy=null;
+if(!uid){uid=Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)),function(b){return('0'+b.toString(16)).slice(-2)}).join('');put('uid',uid)}
+var h=new URLSearchParams(location.hash.slice(1));
+if(h.get('s')||h.get('t')){cfg={s:(h.get('s')||cfg.s).replace(/\/+$/,''),t:h.get('t')||cfg.t};put('cfg',cfg);history.replaceState(null,'',location.pathname+location.search)}
+
+/* ---------- small markdown ---------- */
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function inl(s){
+  s=esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
+  s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g,'$1<em>$2</em>');
+  return s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+function md(src){
+  var codes=[];
+  src=src.replace(/```([\w-]*)[^\n]*\n([\s\S]*?)(```|$)/g,function(_,lang,code){codes.push([lang,code.replace(/\n$/,'')]);return '\u0000'+(codes.length-1)+'\u0000'});
+  var out=[],lines=src.split('\n'),i=0,m;
+  while(i<lines.length){
+    var l=lines[i];
+    if((m=l.match(/^\u0000(\d+)\u0000$/))){var c=codes[+m[1]];out.push(c[0]==='chart'?'<div class="chartslot" data-cfg="'+esc(c[1]).replace(/"/g,'&quot;')+'"></div>':'<pre><code>'+esc(c[1])+'</code></pre>');i++}
+    else if((m=l.match(/^(#{1,4})\s+(.*)/))){var n=m[1].length+1;out.push('<h'+n+'>'+inl(m[2])+'</h'+n+'>');i++}
+    else if(/^\s*([-*]|\d+\.)\s+/.test(l)){var ord=/^\s*\d+\./.test(l),it=[];while(i<lines.length&&/^\s*([-*]|\d+\.)\s+/.test(lines[i])){it.push('<li>'+inl(lines[i].replace(/^\s*([-*]|\d+\.)\s+/,''))+'</li>');i++}out.push((ord?'<ol>':'<ul>')+it.join('')+(ord?'</ol>':'</ul>'))}
+    else if(/^\|.*\|\s*$/.test(l)&&/^\|?\s*:?-{2,}/.test(lines[i+1]||'')){
+      var rows=[];while(i<lines.length&&/^\|.*\|\s*$/.test(lines[i])){rows.push(lines[i].trim().replace(/^\||\|$/g,'').split('|'));i++}
+      var th='<tr>'+rows[0].map(function(x){return'<th>'+inl(x.trim())+'</th>'}).join('')+'</tr>';
+      out.push('<div class="tw"><table>'+th+rows.slice(2).map(function(r){return'<tr>'+r.map(function(x){return'<td>'+inl(x.trim())+'</td>'}).join('')+'</tr>'}).join('')+'</table></div>')}
+    else if(!l.trim()){i++}
+    else{var p=[];while(i<lines.length&&lines[i].trim()&&!/^(#{1,4}\s|\u0000\d+\u0000$|\s*([-*]|\d+\.)\s+|\|.*\|\s*$)/.test(lines[i])){p.push(inl(lines[i]));i++}out.push('<p>'+p.join('<br>')+'</p>')}
+  }
+  return out.join('');
+}
+
+/* ---------- charts (the AI answers with ```chart JSON blocks) ---------- */
+var PAL=['#4e79a7','#f28e2b','#e15759','#76b7b2','#59a14f','#edc948','#b07aa1','#ff9da7'],chartJs=null;
+function loadChart(){
+  return chartJs||(chartJs=new Promise(function(ok,no){
+    if(window.Chart)return ok();
+    var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)}));
+}
+function drawCharts(root){
+  root.querySelectorAll('.chartslot:not([data-done])').forEach(function(slot){
+    var cfg;try{cfg=JSON.parse(slot.getAttribute('data-cfg'))}catch(e){return}
+    if(!cfg||!Array.isArray(cfg.datasets))return;
+    slot.setAttribute('data-done','1');slot.className='chart';
+    var cv=document.createElement('canvas');slot.appendChild(cv);
+    var type=cfg.type==='horizontalBar'?'bar':(cfg.type||'bar'),pie=/^(pie|doughnut|polarArea)$/.test(type);
+    var ds=cfg.datasets.map(function(d,k){var c=PAL[k%PAL.length],o={backgroundColor:pie?PAL:c,borderColor:pie?'#fff':c};if(type==='line'||type==='radar')o.backgroundColor=c+'33';for(var x in d)o[x]=d[x];return o});
+    var op={responsive:true,maintainAspectRatio:false,plugins:{title:{display:!!cfg.title,text:cfg.title||''},legend:{display:ds.length>1||pie}}};
+    if(!pie&&type!=='radar'){op.indexAxis=(cfg.horizontal||cfg.type==='horizontalBar')?'y':'x';op.scales={x:{stacked:!!cfg.stacked,title:{display:!!cfg.xTitle,text:cfg.xTitle||''}},y:{stacked:!!cfg.stacked,type:cfg.logY?'logarithmic':'linear',title:{display:!!cfg.yTitle,text:cfg.yTitle||''}}}}
+    loadChart().then(function(){new Chart(cv,{type:type,data:{labels:cfg.labels||[],datasets:ds},options:op})}).catch(function(){slot.textContent='(chart library could not load)'});
+  });
+}
+
+/* ---------- UI ---------- */
+var msgs=$('msgs'),log=$('log');
+function view(m){
+  var d=document.createElement('div');d.className='msg '+(m.role==='user'?'user':'ai');
+  if(m.role==='user'){d.textContent=m.content;return d}
+  d.innerHTML='<details class="act" hidden><summary>Tool activity</summary><pre></pre></details><div class="body"></div>';
+  fill(d,m);return d;
+}
+function fill(d,m){
+  var a=d.querySelector('.act');a.hidden=!m.act;if(m.act)a.querySelector('pre').textContent=m.act.trim();
+  var b=d.querySelector('.body');b.innerHTML=md(m.content||'')+(m.err?'<p class="err">'+esc(m.err)+'</p>':'');
+}
+function render(){
+  msgs.innerHTML='';
+  if(!chat.length)msgs.innerHTML='<div class="empty">Ask your AI anything.</div>';
+  chat.forEach(function(m){msgs.appendChild(view(m))});drawCharts(msgs);log.scrollTop=log.scrollHeight;
+}
+function dot(s){$('dot').className=s||''}
+function stick(){if(log.scrollHeight-log.scrollTop-log.clientHeight<140)log.scrollTop=log.scrollHeight}
+
+async function send(text){
+  var m={role:'assistant',content:'',act:''};chat.push({role:'user',content:text});chat.push(m);
+  render();var el=msgs.lastChild,ac=new AbortController(),raf=0;busy=ac;$('go').textContent='Stop';$('go').type='button';
+  function paint(){raf=0;fill(el,m);stick()}
+  try{
+    var r=await fetch(cfg.s.replace(/\/+$/,'')+'/v1/chat/completions',{method:'POST',signal:ac.signal,
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+cfg.t,'X-Kobold-User':uid},
+      body:JSON.stringify({stream:true,messages:chat.slice(0,-1).map(function(x){return{role:x.role,content:x.content}})})});
+    if(!r.ok){var e='';try{e=(await r.json()).error}catch(x){}throw new Error(r.status===401?'The token is wrong. Open Settings and paste the token again.':(e||('Server answered '+r.status)))}
+    dot('ok');
+    var rd=r.body.getReader(),dec=new TextDecoder(),buf='';
+    for(;;){
+      var x=await rd.read();if(x.done)break;buf+=dec.decode(x.value,{stream:true});
+      var parts=buf.split('\n\n');buf=parts.pop();
+      parts.forEach(function(ev){ev.split('\n').forEach(function(ln){
+        if(ln.indexOf('data:')!==0)return;var d=ln.slice(5).trim();if(!d||d==='[DONE]')return;
+        try{var j=JSON.parse(d),dl=(j.choices&&j.choices[0]&&j.choices[0].delta)||{};m.content+=dl.content||'';m.act+=dl.reasoning_content||''}catch(e){}
+      })});
+      if(!raf)raf=requestAnimationFrame(paint);
+    }
+  }catch(e){
+    if(e.name!=='AbortError'){dot('bad');m.err=(e instanceof TypeError)?'Cannot reach the server. Check that run_llama.py and chat_gateway.py are running, and the address in Settings.'+(location.protocol==='https:'&&/^http:\/\/(?!127\.0\.0\.1|localhost)/.test(cfg.s)?' A GitHub page (https) cannot use a plain http address: use the https tunnel address.':''):e.message}
+  }
+  busy=null;$('go').textContent='Send';$('go').type='submit';
+  if(!m.content&&!m.err)chat.pop();
+  put('chat',chat);cancelAnimationFrame(raf);if(m.content||m.err){fill(el,m);drawCharts(el)}stick();
+}
+async function check(){
+  var o=$('test');o.textContent='Testing...';
+  try{var r=await fetch($('s').value.trim().replace(/\/+$/,'')+'/v1/models',{headers:{Authorization:'Bearer '+$('t').value.trim()}});
+    o.textContent=r.ok?'Connected.':(r.status===401?'Token rejected.':(r.status===502?'Gateway is up, but run_llama.py is not running.':'Server answered '+r.status));dot(r.ok?'ok':'bad')}
+  catch(e){o.textContent='Cannot reach this address.';dot('bad')}
+}
+$('f').onsubmit=function(e){e.preventDefault();var t=$('in').value.trim();if(!t||busy)return;$('in').value='';$('in').style.height='';send(t)};
+$('go').onclick=function(){if(busy)busy.abort()};
+$('in').oninput=function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,200)+'px'};
+$('in').onkeydown=function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('f').requestSubmit()}};
+$('new').onclick=function(){if(busy)busy.abort();chat=[];put('chat',chat);render()};
+$('cfg').onclick=function(){$('s').value=cfg.s;$('t').value=cfg.t;$('test').textContent='';$('dlg').showModal()};
+$('chk').onclick=check;
+$('save').onclick=function(){cfg={s:$('s').value.trim().replace(/\/+$/,''),t:$('t').value.trim()};put('cfg',cfg);$('dlg').close();check2()};
+function check2(){fetch(cfg.s+'/v1/models',{headers:{Authorization:'Bearer '+cfg.t}}).then(function(r){dot(r.ok?'ok':'bad')}).catch(function(){dot('bad')})}
+render();
+if(cfg.t)check2();else $('cfg').click();
+})();
+</script>
+</body>
+</html>
