@@ -59,7 +59,7 @@ function get(k,d){try{var v=localStorage.getItem(K+k);return v==null?d:JSON.pars
 function put(k,v){try{localStorage.setItem(K+k,JSON.stringify(v))}catch(e){}}
 var cfg=get('cfg',{s:'http://127.0.0.1:8090',t:''}),chat=get('chat',[]),uid=get('uid',null),busy=null;
 if(!uid){uid=Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)),function(b){return('0'+b.toString(16)).slice(-2)}).join('');put('uid',uid)}
-var h=new URLSearchParams(location.hash.slice(1));
+var h=new URLSearchParams(location.hash.slice(1)),fromHash=!!h.get('s');
 if(h.get('s')||h.get('t')){cfg={s:(h.get('s')||cfg.s).replace(/\/+$/,''),t:h.get('t')||cfg.t};put('cfg',cfg);history.replaceState(null,'',location.pathname+location.search)}
 
 /* ---------- small markdown ---------- */
@@ -150,7 +150,7 @@ async function send(text){
       if(!raf)raf=requestAnimationFrame(paint);
     }
   }catch(e){
-    if(e.name!=='AbortError'){dot('bad');m.err=(e instanceof TypeError)?'Cannot reach the server. Check that run_llama.py and chat_gateway.py are running, and the address in Settings.'+(location.protocol==='https:'&&/^http:\/\/(?!127\.0\.0\.1|localhost)/.test(cfg.s)?' A GitHub page (https) cannot use a plain http address: use the https tunnel address.':''):e.message}
+    if(e.name!=='AbortError'){dot('bad');var upd=(e instanceof TypeError)&&await refreshAddr();m.err=upd?'The server address had changed and was updated. Press Send again.':(e instanceof TypeError)?'Cannot reach the server. Check that run_llama.py and chat_gateway.py are running, and the address in Settings.'+(location.protocol==='https:'&&/^http:\/\/(?!127\.0\.0\.1|localhost)/.test(cfg.s)?' A GitHub page (https) cannot use a plain http address: use the https tunnel address.':''):e.message}
   }
   busy=null;$('go').textContent='Send';$('go').type='submit';
   if(!m.content&&!m.err)chat.pop();
@@ -170,9 +170,20 @@ $('new').onclick=function(){if(busy)busy.abort();chat=[];put('chat',chat);render
 $('cfg').onclick=function(){$('s').value=cfg.s;$('t').value=cfg.t;$('test').textContent='';$('dlg').showModal()};
 $('chk').onclick=check;
 $('save').onclick=function(){cfg={s:$('s').value.trim().replace(/\/+$/,''),t:$('t').value.trim()};put('cfg',cfg);$('dlg').close();check2()};
+async function refreshAddr(){
+  if(fromHash||!/\.github\.io$/.test(location.hostname))return false;
+  try{
+    var o=location.hostname.split('.')[0],rp=location.pathname.split('/')[1]||'',r=await fetch('https://api.github.com/repos/'+o+'/'+rp+'/contents/server.json',{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});
+    if(!r.ok)r=await fetch('server.json?t='+Date.now(),{cache:'no-store'});
+    if(!r.ok)return false;
+    var u=((await r.json())||{}).url;
+    if(typeof u==='string'&&/^https:\/\/[^\s\/]+$/.test(u)&&u!==cfg.s){cfg.s=u;put('cfg',cfg);return true}
+  }catch(e){}
+  return false;
+}
 function check2(){fetch(cfg.s+'/v1/models',{headers:{Authorization:'Bearer '+cfg.t}}).then(function(r){dot(r.ok?'ok':'bad')}).catch(function(){dot('bad')})}
 render();
-if(cfg.t)check2();else $('cfg').click();
+refreshAddr().then(function(){if(cfg.t)check2();else $('cfg').click()});
 })();
 </script>
 </body>
